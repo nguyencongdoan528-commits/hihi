@@ -1,0 +1,256 @@
+﻿<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Pháo Hoa Chữ: Diệu Châu</title>
+    <style>
+        /* CSS để tạo kiểu cho trang và canvas */
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            cursor: crosshair;
+        }
+        canvas {
+            display: block;
+        }
+        /* Canvas tạm thời để vẽ chữ và lấy pixel */
+        #tempCanvas {
+            display: none; 
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="fireworksCanvas"></canvas>
+    <canvas id="tempCanvas" width="800" height="200"></canvas> 
+
+    <script>
+        // Lấy canvas chính và context
+        const canvas = document.getElementById('fireworksCanvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        // Lấy canvas tạm thời để tạo hình chữ
+        const tempCanvas = document.getElementById('tempCanvas');
+        const tempCtx = tempCanvas.getContext('2d');
+
+        const TARGET_TEXT = "DIỆU CHÂU";
+        let targetParticles = []; // Mảng chứa các tọa độ đích cho chữ cái
+        let particles = [];
+        const fireworks = [];
+
+        // =========================================================
+        // Hàm LẤY TỌA ĐỘ PIXEL CỦA CHỮ
+        // =========================================================
+
+        function getTextCoordinates() {
+            // 1. Cấu hình chữ
+            tempCtx.fillStyle = 'black';
+            tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+            tempCtx.font = 'bold 100px Arial';
+            tempCtx.textAlign = 'center';
+            tempCtx.textBaseline = 'middle';
+            tempCtx.fillStyle = 'white';
+            
+            // Vẽ chữ vào giữa canvas tạm thời
+            tempCtx.fillText(TARGET_TEXT, tempCanvas.width / 2, tempCanvas.height / 2);
+
+            // 2. Lấy dữ liệu pixel
+            const imageData = tempCtx.getImageData(0, 0, tempCanvas.width, tempCanvas.height);
+            const data = imageData.data;
+            const coords = [];
+            const pixelStep = 4; // Lấy mẫu 1/4 pixel để giảm số lượng hạt
+
+            // Lặp qua dữ liệu pixel
+            for (let y = 0; y < tempCanvas.height; y += pixelStep) {
+                for (let x = 0; x < tempCanvas.width; x += pixelStep) {
+                    const index = (y * tempCanvas.width + x) * 4;
+                    const r = data[index];
+                    
+                    // Nếu pixel có màu trắng (chữ)
+                    if (r > 0) {
+                        // Tính toán tọa độ đích trên canvas chính (căn giữa)
+                        const targetX = x + (canvas.width / 2) - (tempCanvas.width / 2);
+                        const targetY = y + (canvas.height / 2) - (tempCanvas.height / 2);
+                        
+                        coords.push({ 
+                            x: targetX, 
+                            y: targetY,
+                            color: `hsl(${Math.random() * 360}, 100%, 70%)` // Màu ngẫu nhiên cho mỗi hạt
+                        });
+                    }
+                }
+            }
+            targetParticles = coords;
+            console.log(`Đã lấy ${coords.length} tọa độ cho chữ "${TARGET_TEXT}"`);
+        }
+
+        // =========================================================
+        // Lớp Particle (Hạt Sáng)
+        // =========================================================
+        class Particle {
+            constructor(startX, startY, targetX, targetY, color) {
+                this.x = startX;
+                this.y = startY;
+                this.targetX = targetX;
+                this.targetY = targetY;
+                this.color = color;
+                this.alpha = 1;
+                
+                // Vận tốc ngẫu nhiên ban đầu để tạo vụ nổ
+                this.velocity = {
+                    x: (Math.random() - 0.5) * 8, 
+                    y: (Math.random() - 0.5) * 8
+                };
+                
+                this.deceleration = 0.95; // Giảm tốc độ ban đầu
+                this.ease = 0.05; // Tốc độ di chuyển về đích
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 1.5, 0, Math.PI * 2, false);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+
+            update() {
+                // 1. Áp dụng giảm tốc độ ban đầu (vụ nổ)
+                this.velocity.x *= this.deceleration;
+                this.velocity.y *= this.deceleration;
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+
+                // 2. Kéo hạt về vị trí đích
+                const dx = this.targetX - this.x;
+                const dy = this.targetY - this.y;
+                
+                // Khi vận tốc ban đầu giảm đi, lực kéo về đích tăng lên
+                if (Math.abs(this.velocity.x) < 0.1 && Math.abs(this.velocity.y) < 0.1) {
+                    this.x += dx * this.ease;
+                    this.y += dy * this.ease;
+                }
+                
+                this.alpha -= 0.005; // Giảm dần độ trong suốt
+            }
+        }
+
+        // =========================================================
+        // Lớp Firework (Pháo Hoa)
+        // =========================================================
+        class Firework {
+            constructor(startX, startY, targetX, targetY) {
+                this.x = startX;
+                this.y = startY;
+                this.targetX = targetX;
+                this.targetY = targetY;
+                this.color = `hsl(${Math.random() * 360}, 100%, 70%)`;
+                this.velocity = {
+                    x: (targetX - startX) / 60, 
+                    y: (targetY - startY) / 60
+                };
+                this.distanceToTarget = Math.sqrt(
+                    (targetX - startX) ** 2 + (targetY - startY) ** 2
+                );
+                this.distanceTraveled = 0;
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 2.5, 0, Math.PI * 2, false);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+            }
+
+            update() {
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+
+                // Tính toán khoảng cách
+                const dx = this.x - this.targetX;
+                const dy = this.y - this.targetY;
+                this.distanceTraveled = Math.sqrt(dx * dx + dy * dy);
+
+                if (this.distanceTraveled <= 5) { // Đã đến đích (gần đủ)
+                    return true; 
+                }
+                return false; 
+            }
+        }
+
+        // =========================================================
+        // Hàm tạo Vụ Nổ Chữ
+        // =========================================================
+        function createTextExplosion(x, y) {
+            // Lặp qua tất cả các tọa độ pixel của chữ "DIỆU CHÂU"
+            targetParticles.forEach(target => {
+                // Tạo hạt sáng mới
+                particles.push(new Particle(
+                    x, // Vị trí bắt đầu của hạt là vị trí nổ
+                    y, 
+                    target.x, // Vị trí đích là tọa độ chữ
+                    target.y, 
+                    target.color
+                ));
+            });
+        }
+
+        // =========================================================
+        // Vòng lặp chính của Animation
+        // =========================================================
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Hiệu ứng "đuôi sáng"
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.05)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Cập nhật và vẽ pháo hoa
+            for (let i = fireworks.length - 1; i >= 0; i--) {
+                fireworks[i].draw();
+                if (fireworks[i].update()) {
+                    // Nổ và tạo hình chữ "DIỆU CHÂU"
+                    createTextExplosion(fireworks[i].x, fireworks[i].y);
+                    fireworks.splice(i, 1);
+                }
+            }
+
+            // Cập nhật và vẽ các hạt sáng
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].draw();
+                particles[i].update();
+
+                // Xóa các hạt đã mờ hoặc hoàn thành vai trò
+                if (particles[i].alpha <= 0.05) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        // =========================================================
+        // Xử lý sự kiện click chuột
+        // =========================================================
+        canvas.addEventListener('click', (e) => {
+            const mouseX = e.clientX;
+            const mouseY = e.clientY;
+
+            // Pháo hoa bay từ dưới lên đến vị trí click
+            fireworks.push(new Firework(canvas.width / 2, canvas.height, mouseX, mouseY));
+        });
+
+        // =========================================================
+        // KHỞI TẠO
+        // =========================================================
+        // Lấy tọa độ pixel của chữ "DIỆU CHÂU" trước khi bắt đầu
+        getTextCoordinates(); 
+        
+        // Bắt đầu animation
+        animate();
+    </script>
+</body>
+</html>
